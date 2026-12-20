@@ -13,6 +13,7 @@
     "outputMode": {
       "title": "Output Mode",
       "type": "string",
+      "editor": "select",
       "description": "Choose 'company_summary' for 1 flat row per company (ideal for Clay/CRM buying signals) or 'job_postings' for 1 row per open job.",
       "enum": ["company_summary", "job_postings"],
       "enumTitles": [
@@ -24,6 +25,7 @@
     "keywordFilter": {
       "title": "Role / Department Keyword Filter (Optional)",
       "type": "string",
+      "editor": "textfield",
       "description": "Optional case-insensitive filter (e.g. 'AI', 'Rust', 'Account Executive', 'Security'). Leave empty to include all roles.",
       "default": ""
     },
