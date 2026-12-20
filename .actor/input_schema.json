@@ -1,20 +1,20 @@
 {
-  "title": "Modern ATS Hiring Signals & Open Jobs Input",
+  "title": "Modern ATS Hiring Signals, JD Tech Stack & Change Monitor Input",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
     "companies": {
       "title": "Target Companies, Domains, or ATS Board URLs",
       "type": "array",
-      "description": "Enter company slugs ('stripe', 'linear'), domains ('figma.com', 'notion.so'), or direct Greenhouse/Lever/Ashby board URLs. Auto-detects the company's ATS automatically.",
+      "description": "Enter domains ('clay.com', 'figma.com'), slugs ('stripe', 'linear'), or direct ATS URLs. Domains check /careers first to avoid slug collisions.",
       "editor": "stringList",
-      "prefill": ["stripe", "figma", "linear", "anthropic"]
+      "prefill": ["stripe", "linear", "clay.com"]
     },
     "outputMode": {
       "title": "Output Mode",
       "type": "string",
       "editor": "select",
-      "description": "Choose 'company_summary' for 1 flat row per company (ideal for Clay/CRM buying signals) or 'job_postings' for 1 row per open job.",
+      "description": "Choose 'company_summary' (1 row per company — best for Clay/Sales) or 'job_postings' (1 row per open job).",
       "enum": ["company_summary", "job_postings"],
       "enumTitles": [
         "Company Hiring Signals Summary (1 row per company — Best for Clay/Sales)",
@@ -22,11 +22,48 @@
       ],
       "default": "company_summary"
     },
-    "keywordFilter": {
-      "title": "Role / Department Keyword Filter (Optional)",
+    "trackChanges": {
+      "title": "Enable Persistent Hiring Change Tracking (Diff Alerts)",
+      "type": "boolean",
+      "description": "Compare against previous snapshots in a Named Key-Value Store using repost-proof job fingerprinting to detect newly opened executive roles, GTM/AI hiring surges, and newly introduced JD tech stacks.",
+      "default": false
+    },
+    "stateStoreName": {
+      "title": "Change Tracking Store Name",
       "type": "string",
       "editor": "textfield",
-      "description": "Optional case-insensitive filter (e.g. 'AI', 'Rust', 'Account Executive', 'Security'). Leave empty to include all roles.",
+      "description": "Persistent Apify Key-Value Store name for Diff baselines (auto-sanitized to lowercase a-z, 0-9, hyphens).",
+      "default": "ats-hiring-state"
+    },
+    "onlyOutputChanges": {
+      "title": "Output Changed Companies Only",
+      "type": "boolean",
+      "description": "When Change Tracking is ON, emit only companies with hiring/tech changes (plus baseline_initialized on first run when emitBaselineOnFirstRun is true).",
+      "default": false
+    },
+    "emitBaselineOnFirstRun": {
+      "title": "Emit Baseline Snapshot on First Run",
+      "type": "boolean",
+      "description": "Outputs baseline_initialized records on a company's first tracked check (has_changes=false so webhooks never spam).",
+      "default": true
+    },
+    "outputProfile": {
+      "title": "Output Profile (Standard vs Compact for AI Agents)",
+      "type": "string",
+      "editor": "select",
+      "description": "Use 'standard' for full Clay/n8n columns or 'compact' (~60% smaller JSON) for LLM/MCP agents.",
+      "enum": ["standard", "compact"],
+      "enumTitles": [
+        "Standard (Full fields + JD Evidence Snippets — Best for Clay/n8n)",
+        "Compact (High-signal summary — Best for AI Agents / MCP)"
+      ],
+      "default": "standard"
+    },
+    "keywordFilter": {
+      "title": "Role / Department / Tech Keyword Filter (Optional)",
+      "type": "string",
+      "editor": "textfield",
+      "description": "Optional case-insensitive filter matching title, department, location, or JD tech stack (e.g. 'Snowflake', 'AI', 'VP Sales').",
       "default": ""
     },
     "remoteOnly": {
@@ -36,15 +73,15 @@
       "default": false
     },
     "discoverFromWebsite": {
-      "title": "Auto-Discover ATS from Company /careers Page",
+      "title": "Domain-First /careers ATS Auto-Discovery",
       "type": "boolean",
-      "description": "When direct slug matching misses on a domain (e.g. 'company.com'), inspect /careers and /jobs to find the real Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, or BreezyHR board.",
+      "description": "When a company domain is given (e.g. 'clay.com'), inspect /careers & /jobs first to pinpoint the exact Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, or BreezyHR board.",
       "default": true
     },
     "maxJobsPerCompany": {
       "title": "Max Jobs Per Company",
       "type": "integer",
-      "description": "Cap extracted postings per company (useful when outputMode is 'job_postings').",
+      "description": "Cap extracted postings per company in 'job_postings' mode (1-2000).",
       "default": 250,
       "minimum": 1,
       "maximum": 2000

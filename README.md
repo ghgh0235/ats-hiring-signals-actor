@@ -1,6 +1,6 @@
-# Modern ATS Hiring Signals, Internal Tech Stack & Open Jobs (7 ATS Platforms)
+# Modern ATS Hiring Signals, JD Internal Tech Stack & Change Monitor (7 ATS Platforms — v4.0)
 
-Turn any list of target companies into **real-time B2B buying-intent hiring signals**, **internal backend/cloud/data/AI/GTM tech stacks mined straight from Job Descriptions (JDs)**, or **structured open job postings** across **7 major modern ATS platforms — Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, and BreezyHR** — with automatic `/careers` website fallback discovery and **fair billing ($0 charged when a company is `Not Found`)**. Ready for **Clay, n8n, Make, CRMs, recruiting pipelines, and AI agents (MCP)**.
+Turn any list of target companies into **real-time B2B buying-intent hiring signals**, **70+ internal backend/cloud/data/AI/GTM technologies mined directly from Job Descriptions (with verbatim JD evidence snippets)**, and **repost-proof weekly hiring change alerts (`trackChanges: true`)** across **7 major modern ATS platforms — Greenhouse, Ashby, Lever (US & EU), Workable, SmartRecruiters, Recruitee, and BreezyHR** — with **domain-first `/careers` discovery** (eliminates slug collisions like `clay.com` -> `claylabs`) and **fair atomic billing (\$0 charged when `Not Found`)**.
 
 > **Zero browsers, zero proxy overhead:** Queries official public JSON job board APIs directly. Auto-detects which ATS a company uses from just a name, domain, or board URL, and finishes in seconds at near-zero platform compute cost.
 
@@ -12,7 +12,10 @@ Turn any list of target companies into **real-time B2B buying-intent hiring sign
 | :--- | :--- | :--- |
 | **Proxy / Block Overhead** | High (residential proxies & browser retries) | **Zero** — official public JSON APIs |
 | **Auto-Detect ATS** | Not applicable | **Automatic across 7 ATS platforms** (Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, BreezyHR) + `/careers` website fallback |
-| **Internal Tech Stack (from JDs)** | Not extracted | **70+ backend, cloud, data, AI/LLM & GTM tools** (`Python`, `Kubernetes`, `Snowflake`, `PyTorch`, `Salesforce`, `Clay`, etc.) mined directly from live JDs |
+| **Internal Tech Stack (from JDs) + Proof** | Not extracted | **70+ backend, cloud, data, AI/LLM & GTM tools** (`Python`, `Kubernetes`, `Snowflake`, `PyTorch`, `Salesforce`, `Clay`) with **verbatim JD evidence snippets** (`evidence_summary`) |
+| **Persistent Hiring Change Alerts (Diff)** | Snapshot only | **Built-in (`trackChanges: true`)** — repost-proof `(title, location)` fingerprinting detects new VP/C-level hires (`FIRST_EXEC_HIRE`), GTM/AI surges, ATS upgrades & newly added JD tech |
+| **Domain-First Discovery** | Blind slug collisions | Checks company `/careers` first when given a domain so `clay.com` resolves cleanly to its real Ashby board (`claylabs`) |
+| **AI Agent Compact Mode (`outputProfile`)** | Bloated JSON | **`compact` profile (~60% fewer tokens)** built specifically for Apify MCP / LLM agents |
 | **Buying-Intent Signal Score** | Raw postings only | **0–100 `buying_signal_score`** (Eng, AI/ML, Sales/GTM, Exec, 7d velocity) |
 | **Salary & Remote Detection** | Often missing or noisy | **Native** compensation ranges (Ashby/Lever) & remote ratio % |
 | **Output Modes** | Single format | **2 modes:** 1-row-per-company summary (Clay) OR 1-row-per-job (Recruiting) |
@@ -86,7 +89,22 @@ Turn any list of target companies into **real-time B2B buying-intent hiring sign
 | :--- | :--- | :--- |
 | `company_slug` / `ats_provider` | string | Normalized slug and auto-detected ATS (`Greenhouse`, `Ashby`, `Lever`, `Workable`, `SmartRecruiters`, `Recruitee`, `BreezyHR`, or `Not Found`) |
 | `buying_signal_score` | integer (0–100) | Composite score combining hiring volume, Engineering/AI investment, GTM/Exec hires, and 7d velocity |
-| `hired_tech_stack` / `hired_tech_stack_summary` | array / string | Top internal backend, cloud, data warehouse, AI/LLM, and GTM technologies mined directly from active JDs with role counts (e.g. `TypeScript (12), Python (9), AWS (7)`) |
+| `hired_tech_stack` / `hired_tech_stack_summary` | array / string | Top internal backend, cloud, data warehouse, AI/LLM, and GTM technologies mined directly from active JDs with role counts |
+| `jd_tech_evidence` / `evidence_summary` | array / string | Exact verbatim JD snippets proving why each internal technology was detected (zero black box) |
+| `executive_role_links` | array | Direct apply links for open VP / Head / Director / C-suite roles |
+| `change_status` / `hiring_signal_alerts` / `diff_summary` | string / array / string | When `trackChanges: true`: new/closed roles (repost-proof, 2-run hysteresis), `FIRST_EXEC_HIRE`, `GTM_HIRING_SURGE`, `AI_TEAM_EXPANSION`, `ATS_UPGRADED`, `newly_mentioned_tech_stack` |
+
+---
+
+## Transparent Monthly Monitoring Cost Guide (`$1.50 / 1,000` companies)
+
+| Workflow | Frequency | Companies / Run | Est. Event Cost / Month |
+| :--- | :--- | :--- | :--- |
+| **One-off Clay account list enrichment** | 1× | 1,000 companies | **\$1.50** |
+| **Weekly hiring & exec-hire Diff monitor** (`trackChanges: true`) | 4× / month | 500 accounts | **\$3.00 / mo** |
+| **Weekly change-only Slack/n8n alerts** (`onlyOutputChanges: true`, ~15% change/wk) | 4× / month | 1,000 accounts | **\$1.50 baseline + ~\$0.90 / mo** |
+
+*Companies returning `Not Found` or transient errors are always **\$0** and never overwrite healthy Diff baselines.*
 | `total_open_roles` | integer | Total active open roles across the company's public job board |
 | `engineering_roles` / `ai_ml_roles` | integer | Open roles matching Engineering and AI/ML/LLM/Data Science keywords |
 | `sales_gtm_roles` / `executive_roles` | integer | Open roles in Sales/Marketing/GTM and VP/Head/Director/C-Suite leadership |

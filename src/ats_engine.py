@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import gzip
 import html as html_lib
 import ipaddress
 import json
@@ -30,17 +31,25 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-USER_AGENT = "Mozilla/5.0 (compatible; ATSHiringSignalsBot/3.0; +https://apify.com)"
+SCHEMA_VERSION = "4.0"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 ALLOWED_API_HOSTS = frozenset(
     {
         "boards-api.greenhouse.io",
         "api.lever.co",
+        "api.eu.lever.co",
         "api.ashbyhq.com",
         "apply.workable.com",
         "api.smartrecruiters.com",
     }
 )
+ALLOWED_PORTS = frozenset({None, 80, 443})
+MAX_REDIRECTS = 5
+HIRING_SUBDOMAINS = ("www.", "careers.", "jobs.", "apply.", "work.", "join.", "app.")
 ALLOWED_SUBDOMAIN_ATS_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,61}[a-z0-9]?\.(?:recruitee\.com|breezy\.hr)$", re.I)
 BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home.arpa")
 
@@ -175,17 +184,46 @@ JD_TECH_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
-def extract_jd_tech_stack(raw_text: str) -> list[str]:
-    """Extract internal backend, cloud, data, AI, and GTM technologies mentioned in a job description."""
+CUSTOMER_BOILERPLATE_RE = re.compile(
+    r"\b(?:customers?|clients?|companies|teams?|brands?|used by|trusted by)\b[^.\n]{0,45}\b(?:including|such as|like)\b[^.\n]{0,60}$",
+    re.I,
+)
+BRAND_PRONE_TECH = frozenset(
+    {"OpenAI", "Anthropic / Claude", "Stripe", "Figma", "Cloudflare", "Vercel", "Snowflake", "Databricks", "Datadog", "Clay"}
+)
+
+
+def extract_jd_tech_with_evidence(raw_text: str) -> tuple[list[str], dict[str, str]]:
+    """Extract internal tech stack and verifiable verbatim JD excerpt for each matched technology."""
     if not raw_text:
-        return []
+        return [], {}
     plain = html_lib.unescape(raw_text)
     if "<" in plain:
         plain = html_lib.unescape(TAG_STRIP_RE.sub(" ", plain))
+    plain_clean = re.sub(r"\s+", " ", plain).strip()
     found: list[str] = []
+    evidence: dict[str, str] = {}
     for name, pat in JD_TECH_PATTERNS:
-        if pat.search(plain):
+        matched_obj = None
+        for m in pat.finditer(plain_clean):
+            if name in BRAND_PRONE_TECH:
+                prefix = plain_clean[max(0, m.start() - 90) : m.start()]
+                if CUSTOMER_BOILERPLATE_RE.search(prefix):
+                    continue
+            matched_obj = m
+            break
+        if matched_obj is not None:
             found.append(name)
+            start = max(0, matched_obj.start() - 35)
+            end = min(len(plain_clean), matched_obj.end() + 45)
+            snippet = plain_clean[start:end].strip()
+            evidence[name] = f"...{snippet}..." if (start > 0 or end < len(plain_clean)) else snippet
+    return found, evidence
+
+
+def extract_jd_tech_stack(raw_text: str) -> list[str]:
+    """Extract internal backend, cloud, data, AI, and GTM technologies mentioned in a job description."""
+    found, _ = extract_jd_tech_with_evidence(raw_text)
     return found
 
 
@@ -205,20 +243,17 @@ def _is_non_public_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str.strip("[]"))
     except ValueError:
         return False
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not ip.is_global
 
 
-def validate_public_host(host: str) -> tuple[bool, str | None]:
+def validate_public_host(host: str, port: int | None = None) -> tuple[bool, str | None]:
     h = (host or "").strip().lower().strip(".")
     if not h:
         return False, "Empty host"
+    if port not in ALLOWED_PORTS:
+        return False, f"Blocked non-standard port: {port}"
     if h == "localhost" or any(h.endswith(sfx) for sfx in BLOCKED_HOST_SUFFIXES):
         return False, f"Blocked local/internal host: {h}"
     clean_ip = h.strip("[]")
@@ -233,17 +268,21 @@ def validate_public_host(host: str) -> tuple[bool, str | None]:
         for info in socket.getaddrinfo(h, None, proto=socket.IPPROTO_TCP):
             if _is_non_public_ip(info[4][0]):
                 return False, f"Blocked host resolving to non-public IP: {info[4][0]}"
-    except Exception:
+    except socket.gaierror:
         pass
+    except Exception as exc:
+        return False, f"Host validation error: {str(exc)[:80]}"
     return True, None
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    max_redirections = MAX_REDIRECTS
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
         parsed = urllib.parse.urlparse(newurl)
         if parsed.scheme not in ("http", "https"):
             raise urllib.error.URLError(f"Blocked unsafe redirect scheme: {parsed.scheme}")
-        ok, reason = validate_public_host(parsed.hostname or "")
+        ok, reason = validate_public_host(parsed.hostname or "", parsed.port)
         if not ok:
             raise urllib.error.URLError(f"SSRF redirect blocked: {reason}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -277,13 +316,16 @@ def parse_company_target(raw: str) -> dict[str, str | None]:
             url_str = candidate if "://" in candidate else f"https://{candidate}"
             parsed = urllib.parse.urlparse(url_str)
             host = (parsed.hostname or "").strip(".")
-            if host.startswith("www."):
-                host = host[4:]
+            for sub in HIRING_SUBDOMAINS:
+                if host.startswith(sub) and host.count(".") >= 2:
+                    host = host[len(sub) :]
             slug = host.split(".")[0] if host else ""
         else:
             slug = candidate
 
     slug = SLUG_CLEAN_RE.sub("", slug).strip("-_")
+    if slug in IGNORED_ATS_SLUGS and not preferred_ats:
+        slug = ""
     return {"raw": text, "slug": slug, "preferred_ats": preferred_ats}
 
 
@@ -307,18 +349,25 @@ def _extract_domain_hint(raw: str) -> str | None:
     return host
 
 
-def _fetch_json(url: str, timeout: float = 8.0, allow_loopback: bool = False) -> tuple[int | None, Any, str | None]:
-    """Fetch JSON strictly from allowlisted ATS API hosts (or loopback in tests)."""
+def _fetch_json(url: str, timeout: float = 12.0, allow_loopback: bool = False) -> tuple[int | None, Any, str | None]:
+    """Fetch JSON (with transparent gzip support) strictly from allowlisted ATS API hosts."""
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in ("http", "https"):
         return None, None, f"Blocked scheme: {parsed.scheme}"
-    if not allow_loopback and not _is_allowed_ats_host(host):
-        return None, None, f"Blocked non-ATS host: {host}"
+    if not allow_loopback:
+        if parsed.port not in ALLOWED_PORTS:
+            return None, None, f"Blocked non-standard port: {parsed.port}"
+        if not _is_allowed_ats_host(host):
+            return None, None, f"Blocked non-ATS host: {host}"
 
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip, identity",
+        },
         method="GET",
     )
     try:
@@ -327,7 +376,10 @@ def _fetch_json(url: str, timeout: float = 8.0, allow_loopback: bool = False) ->
         else:
             opener = urllib.request.build_opener(_SafeRedirectHandler())
         with opener.open(req, timeout=timeout) as resp:
-            raw_bytes = resp.read(16_000_000)
+            raw_bytes = resp.read(20_000_000)
+            enc = (resp.headers.get("Content-Encoding") or "").lower()
+            if "gzip" in enc and raw_bytes[:2] == b"\x1f\x8b":
+                raw_bytes = gzip.decompress(raw_bytes)
             return resp.status, json.loads(raw_bytes.decode("utf-8", errors="replace")), None
     except urllib.error.HTTPError as err:
         return err.code, None, f"HTTP {err.code}"
@@ -335,8 +387,8 @@ def _fetch_json(url: str, timeout: float = 8.0, allow_loopback: bool = False) ->
         return None, None, str(exc)[:140]
 
 
-def discover_ats_from_website(domain: str, timeout: float = 6.0) -> tuple[str, str] | None:
-    """Safely inspect /careers, /jobs, and homepage HTML/redirects to discover hidden ATS board links."""
+def discover_ats_from_website(domain: str, timeout: float = 5.0) -> tuple[str, str] | None:
+    """Safely inspect /careers, /jobs, and homepage HTML/redirects to discover real ATS board links."""
     ok, _ = validate_public_host(domain)
     if not ok:
         return None
@@ -347,13 +399,20 @@ def discover_ats_from_website(domain: str, timeout: float = 6.0) -> tuple[str, s
     for url in candidate_urls:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"},
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                "Accept-Encoding": "gzip, identity",
+            },
             method="GET",
         )
         try:
             with opener.open(req, timeout=timeout) as resp:
                 final_url = resp.geturl()
-                body = resp.read(250_000).decode("utf-8", errors="replace")
+                raw_bytes = resp.read(300_000)
+                if "gzip" in (resp.headers.get("Content-Encoding") or "").lower() and raw_bytes[:2] == b"\x1f\x8b":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                body = raw_bytes.decode("utf-8", errors="replace")
                 search_space = f"{final_url}\n{body}"
                 for ats_key, pat in ATS_URL_EXTRACTORS:
                     for m in pat.finditer(search_space):
@@ -418,7 +477,7 @@ def normalize_greenhouse_jobs(slug: str, payload: dict[str, Any]) -> list[dict[s
         posted = j.get("first_published") or j.get("updated_at")
         workplace = _classify_workplace(location)
         cats = _classify_departments(title, dept_str)
-        jd_tech = extract_jd_tech_stack(f"{title}\n{dept_str}\n{j.get('content') or ''}")
+        jd_tech, jd_ev = extract_jd_tech_with_evidence(f"{title}\n{dept_str}\n{j.get('content') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -430,6 +489,7 @@ def normalize_greenhouse_jobs(slug: str, payload: dict[str, Any]) -> list[dict[s
                 "role_categories_summary": ", ".join(cats),
                 "mentioned_tech_stack": jd_tech,
                 "mentioned_tech_stack_summary": ", ".join(jd_tech),
+                "_tech_evidence": jd_ev,
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -470,7 +530,7 @@ def normalize_lever_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
             if isinstance(item, dict)
         )
         jd_blob = f"{title}\n{dept}\n{j.get('descriptionPlain') or j.get('description') or ''}\n{lists_text}\n{j.get('additionalPlain') or ''}"
-        jd_tech = extract_jd_tech_stack(jd_blob)
+        jd_tech, jd_ev = extract_jd_tech_with_evidence(jd_blob)
         out.append(
             {
                 "company_slug": slug,
@@ -482,6 +542,7 @@ def normalize_lever_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
                 "role_categories_summary": ", ".join(cats),
                 "mentioned_tech_stack": jd_tech,
                 "mentioned_tech_stack_summary": ", ".join(jd_tech),
+                "_tech_evidence": jd_ev,
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -515,7 +576,7 @@ def normalize_ashby_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str, A
             if comp_summary:
                 comp_summary = re.sub(r"\s+", " ", html_lib.unescape(TAG_STRIP_RE.sub(" ", comp_summary))).strip()
         jd_blob = f"{title}\n{dept}\n{j.get('descriptionPlain') or j.get('descriptionHtml') or ''}"
-        jd_tech = extract_jd_tech_stack(jd_blob)
+        jd_tech, jd_ev = extract_jd_tech_with_evidence(jd_blob)
         out.append(
             {
                 "company_slug": slug,
@@ -527,6 +588,7 @@ def normalize_ashby_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str, A
                 "role_categories_summary": ", ".join(cats),
                 "mentioned_tech_stack": jd_tech,
                 "mentioned_tech_stack_summary": ", ".join(jd_tech),
+                "_tech_evidence": jd_ev,
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -554,7 +616,7 @@ def normalize_workable_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str
         workplace = _classify_workplace(location, wp_raw)
         cats = _classify_departments(title, dept)
         posted = j.get("published_on") or j.get("created_at")
-        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}\n{j.get('description') or ''}")
+        jd_tech, jd_ev = extract_jd_tech_with_evidence(f"{title}\n{dept}\n{j.get('description') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -566,6 +628,7 @@ def normalize_workable_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str
                 "role_categories_summary": ", ".join(cats),
                 "mentioned_tech_stack": jd_tech,
                 "mentioned_tech_stack_summary": ", ".join(jd_tech),
+                "_tech_evidence": jd_ev,
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -637,7 +700,7 @@ def normalize_recruitee_jobs(slug: str, payload: dict[str, Any]) -> list[dict[st
         workplace = _classify_workplace(location, wp_raw)
         cats = _classify_departments(title, dept)
         posted = j.get("published_at") or j.get("created_at")
-        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}\n{j.get('description') or ''}\n{j.get('requirements') or ''}")
+        jd_tech, jd_ev = extract_jd_tech_with_evidence(f"{title}\n{dept}\n{j.get('description') or ''}\n{j.get('requirements') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -649,6 +712,7 @@ def normalize_recruitee_jobs(slug: str, payload: dict[str, Any]) -> list[dict[st
                 "role_categories_summary": ", ".join(cats),
                 "mentioned_tech_stack": jd_tech,
                 "mentioned_tech_stack_summary": ", ".join(jd_tech),
+                "_tech_evidence": jd_ev,
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -702,17 +766,24 @@ def normalize_breezy_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
     return out
 
 
-def fetch_company_ats(slug: str, preferred_ats: str | None, opts: AtsOptions) -> tuple[str | None, list[dict[str, Any]], str | None]:
-    """Probe up to 7 ATS public JSON APIs concurrently."""
+def fetch_company_ats(
+    slug: str,
+    preferred_ats: str | None,
+    opts: AtsOptions,
+    *,
+    is_eu_lever: bool = False,
+) -> tuple[str | None, list[dict[str, Any]], str | None]:
+    """Probe up to 7 ATS public JSON APIs concurrently with gzip, pagination, and Greenhouse fallback."""
     allow_loopback = bool(opts.api_base_override)
     base = opts.api_base_override.rstrip("/") if opts.api_base_override else None
     qslug = urllib.parse.quote(slug)
 
+    lever_host = "api.eu.lever.co" if is_eu_lever else "api.lever.co"
     endpoints: dict[str, str] = {
         "greenhouse": f"{base}/greenhouse/{qslug}" if base else f"https://boards-api.greenhouse.io/v1/boards/{qslug}/jobs?content=true",
         "ashby": f"{base}/ashby/{qslug}" if base else f"https://api.ashbyhq.com/posting-api/job-board/{qslug}?includeCompensation=true",
-        "lever": f"{base}/lever/{qslug}" if base else f"https://api.lever.co/v0/postings/{qslug}?mode=json",
-        "workable": f"{base}/workable/{qslug}" if base else f"https://apply.workable.com/api/v1/widget/accounts/{qslug}",
+        "lever": f"{base}/lever/{qslug}" if base else f"https://{lever_host}/v0/postings/{qslug}?mode=json",
+        "workable": f"{base}/workable/{qslug}" if base else f"https://apply.workable.com/api/v1/widget/accounts/{qslug}?details=true",
         "smartrecruiters": f"{base}/smartrecruiters/{qslug}" if base else f"https://api.smartrecruiters.com/v1/companies/{qslug}/postings?limit=100",
         "recruitee": f"{base}/recruitee/{qslug}" if base else f"https://{slug}.recruitee.com/api/offers/",
         "breezy": f"{base}/breezy/{qslug}" if base else f"https://{slug}.breezy.hr/json",
@@ -735,9 +806,46 @@ def fetch_company_ats(slug: str, preferred_ats: str | None, opts: AtsOptions) ->
 
     def _try_one(ats_key: str) -> tuple[str, int | None, list[dict[str, Any]], str | None]:
         status, data, err = _fetch_json(endpoints[ats_key], timeout=opts.timeout_seconds, allow_loopback=allow_loopback)
+
+        # Fallback 1: Greenhouse giant board ?content=true timeout/truncation -> retry lightweight ?content=false
+        if ats_key == "greenhouse" and not base and (status != 200 or data is None) and status != 404:
+            status, data, err = _fetch_json(
+                f"https://boards-api.greenhouse.io/v1/boards/{qslug}/jobs",
+                timeout=opts.timeout_seconds,
+                allow_loopback=False,
+            )
+
+        # Fallback 2: Lever EU fallback if US Lever returned 404
+        if ats_key == "lever" and not base and not is_eu_lever and status == 404:
+            status, data, err = _fetch_json(
+                f"https://api.eu.lever.co/v0/postings/{qslug}?mode=json",
+                timeout=opts.timeout_seconds,
+                allow_loopback=False,
+            )
+
         if status == 200 and data is not None:
             provider_label, norm_fn = normalizers[ats_key]
             jobs = norm_fn(slug, data)
+
+            # SmartRecruiters pagination (fetch up to 300 roles if totalFound > 100)
+            if ats_key == "smartrecruiters" and not base and isinstance(data, dict):
+                total_found = int(data.get("totalFound") or len(jobs))
+                for offset in (100, 200):
+                    if len(jobs) >= total_found or offset >= total_found:
+                        break
+                    st2, d2, _ = _fetch_json(
+                        f"https://api.smartrecruiters.com/v1/companies/{qslug}/postings?limit=100&offset={offset}",
+                        timeout=opts.timeout_seconds,
+                        allow_loopback=False,
+                    )
+                    if st2 == 200 and d2:
+                        more = norm_fn(slug, d2)
+                        if not more:
+                            break
+                        jobs.extend(more)
+                    else:
+                        break
+
             if jobs or preferred_ats == ats_key:
                 return provider_label, status, jobs, None
             return provider_label, status, [], None
@@ -802,9 +910,11 @@ def summarize_company_signals(
     error: str | None,
     elapsed_ms: float,
     discovery_source: str = "slug_probe",
+    total_unfiltered_roles: int | None = None,
 ) -> dict[str, Any]:
     checked_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     total = len(jobs)
+    unfiltered_total = total_unfiltered_roles if total_unfiltered_roles is not None else total
     eng = sum(1 for j in jobs if "engineering" in j["role_categories"])
     ai_ml = sum(1 for j in jobs if "ai_ml" in j["role_categories"])
     sales = sum(1 for j in jobs if "sales_gtm" in j["role_categories"])
@@ -837,33 +947,47 @@ def summarize_company_signals(
     top_depts = [f"{k} ({v})" for k, v in sorted(dept_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]]
 
     unique_titles: list[str] = []
+    exec_links: list[str] = []
     for j in jobs:
         t = j["title"]
-        if t and t not in unique_titles:
+        if t and t not in unique_titles and len(unique_titles) < 6:
             unique_titles.append(t)
-        if len(unique_titles) >= 6:
-            break
+        if "executive" in (j.get("role_categories") or []) and len(exec_links) < 4:
+            url = j.get("apply_url") or ""
+            exec_links.append(f"{t} ({url})" if url else t)
 
-    slug_norm = re.sub(r"[^a-z0-9]+", "", slug.lower())
+    self_tokens = {re.sub(r"[^a-z0-9]+", "", slug.lower())}
+    dom_hint = _extract_domain_hint(raw_input)
+    if dom_hint:
+        self_tokens.add(re.sub(r"[^a-z0-9]+", "", dom_hint.split(".")[0].lower()))
+    self_tokens.discard("")
+
     tech_counts: dict[str, int] = {}
+    tech_evidence: dict[str, str] = {}
     for j in jobs:
+        ev_map = j.get("_tech_evidence") or {}
         for tech in j.get("mentioned_tech_stack") or []:
             tech_tokens = [re.sub(r"[^a-z0-9]+", "", part.lower()) for part in tech.split("/")]
-            if slug_norm and slug_norm in tech_tokens:
+            if any(st in tech_tokens for st in self_tokens):
                 continue
             tech_counts[tech] = tech_counts.get(tech, 0) + 1
+            if tech not in tech_evidence and tech in ev_map:
+                tech_evidence[tech] = f"{ev_map[tech]} [{j.get('title', '')[:45]}]"
     sorted_tech = sorted(tech_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     hired_tech_stack = [k for k, _ in sorted_tech[:15]]
     hired_tech_stack_summary = ", ".join(f"{k} ({v})" for k, v in sorted_tech[:10])
+    evidence_items = [f"{k}: {tech_evidence[k]}" for k in hired_tech_stack[:5] if k in tech_evidence]
 
     return {
+        "schema_version": SCHEMA_VERSION,
         "input": raw_input,
         "company_slug": slug,
         "ats_provider": ats_provider or "Not Found",
         "discovery_source": discovery_source,
-        "is_actively_hiring": total > 0,
+        "is_actively_hiring": unfiltered_total > 0,
         "buying_signal_score": score,
         "total_open_roles": total,
+        "total_unfiltered_roles": unfiltered_total,
         "engineering_roles": eng,
         "ai_ml_roles": ai_ml,
         "sales_gtm_roles": sales,
@@ -876,12 +1000,57 @@ def summarize_company_signals(
         "roles_with_salary_disclosed": with_comp,
         "hired_tech_stack": hired_tech_stack,
         "hired_tech_stack_summary": hired_tech_stack_summary,
+        "jd_tech_evidence": evidence_items,
+        "evidence_summary": " | ".join(evidence_items[:4]),
+        "executive_role_links": exec_links,
         "top_departments_summary": ", ".join(top_depts),
         "sample_open_titles": " | ".join(unique_titles),
         "checked_at_utc": checked_at,
         "elapsed_ms": round(elapsed_ms, 1),
         "error": error,
     }
+
+
+def _strip_internal_fields(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for j in jobs:
+        row = {k: v for k, v in j.items() if not k.startswith("_")}
+        row["schema_version"] = SCHEMA_VERSION
+        cleaned.append(row)
+    return cleaned
+
+
+def compact_ats_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Compact LLM/MCP-friendly projection (~60% fewer tokens while retaining key signals & evidence)."""
+    keys = (
+        "schema_version",
+        "company_slug",
+        "ats_provider",
+        "discovery_source",
+        "is_actively_hiring",
+        "buying_signal_score",
+        "total_open_roles",
+        "engineering_roles",
+        "ai_ml_roles",
+        "sales_gtm_roles",
+        "executive_roles",
+        "new_roles_last_7d",
+        "hired_tech_stack_summary",
+        "evidence_summary",
+        "executive_role_links",
+        "change_status",
+        "has_changes",
+        "hiring_signal_alerts",
+        "diff_summary",
+        "title",
+        "department",
+        "location",
+        "compensation",
+        "mentioned_tech_stack_summary",
+        "apply_url",
+        "error",
+    )
+    return {k: record[k] for k in keys if k in record}
 
 
 def filter_jobs(jobs: list[dict[str, Any]], opts: AtsOptions, apply_limit: bool = True) -> list[dict[str, Any]]:
@@ -904,46 +1073,75 @@ def filter_jobs(jobs: list[dict[str, Any]], opts: AtsOptions, apply_limit: bool 
     return filtered
 
 
-def analyze_company(raw_target: str, opts: AtsOptions | None = None) -> list[dict[str, Any]]:
-    """Analyze one company across 7 ATS APIs + optional website /careers fallback discovery."""
+def analyze_company_with_raw(
+    raw_target: str,
+    opts: AtsOptions | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Analyze one company across 7 ATS APIs with Domain-First /careers discovery.
+
+    Returns (output_rows, unfiltered_all_jobs) so Diff tracking always runs on unfiltered jobs.
+    """
     cfg = opts or AtsOptions()
     parsed = parse_company_target(raw_target)
     slug = parsed["slug"] or ""
     preferred_ats = parsed["preferred_ats"]
+    is_eu_lever = "jobs.eu.lever.co" in (raw_target or "").lower()
     start = time.perf_counter()
 
-    if not slug:
+    domain_hint = _extract_domain_hint(raw_target) if not preferred_ats else None
+    if not slug and not domain_hint:
         elapsed = (time.perf_counter() - start) * 1000.0
         if cfg.output_mode == "company_summary":
-            return [summarize_company_signals(raw_target, "", None, [], "Invalid company/board target", elapsed, "invalid")]
-        return []
+            return [summarize_company_signals(raw_target, "", None, [], "Invalid company/board target", elapsed, "invalid")], []
+        return [], []
 
+    ats_provider: str | None = None
+    all_jobs: list[dict[str, Any]] = []
+    err: str | None = None
     discovery_source = "direct_url" if preferred_ats else "slug_probe"
-    ats_provider, all_jobs, err = fetch_company_ats(slug, preferred_ats, cfg)
 
-    # Fallback: crawl company website /careers or /jobs to find real ATS board slug
-    if (ats_provider is None or not all_jobs) and cfg.discover_from_website and not cfg.api_base_override:
-        domain_hint = _extract_domain_hint(raw_target)
-        if domain_hint:
-            discovered = discover_ats_from_website(domain_hint, timeout=min(6.0, cfg.timeout_seconds))
-            if discovered:
-                found_ats, found_slug = discovered
-                found_provider, found_jobs, found_err = fetch_company_ats(found_slug, found_ats, cfg)
-                if found_provider and (found_jobs or not ats_provider):
-                    ats_provider, all_jobs, err = found_provider, found_jobs, found_err
-                    slug = found_slug
-                    discovery_source = "website_careers_crawl"
+    # Domain-first discovery: when user supplies a company domain (e.g. clay.com), check /careers FIRST
+    # to avoid colliding with an unrelated company's slug on another ATS!
+    if domain_hint and cfg.discover_from_website and not cfg.api_base_override:
+        discovered = discover_ats_from_website(domain_hint, timeout=min(5.0, cfg.timeout_seconds))
+        if discovered:
+            found_ats, found_slug = discovered
+            found_provider, found_jobs, found_err = fetch_company_ats(found_slug, found_ats, cfg)
+            if found_provider:
+                ats_provider, all_jobs, err = found_provider, found_jobs, found_err
+                slug = found_slug
+                discovery_source = "website_careers_crawl"
+
+    # Direct URL or fallback concurrent 7-ATS slug probe
+    if ats_provider is None and slug:
+        ats_provider, all_jobs, err = fetch_company_ats(slug, preferred_ats, cfg, is_eu_lever=is_eu_lever)
 
     apply_limit = cfg.output_mode == "job_postings"
     filtered = filter_jobs(all_jobs, cfg, apply_limit=apply_limit)
     elapsed = (time.perf_counter() - start) * 1000.0
 
     if cfg.output_mode == "job_postings":
-        return filtered
+        return _strip_internal_fields(filtered), all_jobs
 
     if not ats_provider:
         discovery_source = "not_found"
-    return [summarize_company_signals(raw_target, slug, ats_provider, filtered, err, elapsed, discovery_source)]
+    summary = summarize_company_signals(
+        raw_target,
+        slug,
+        ats_provider,
+        filtered,
+        err,
+        elapsed,
+        discovery_source,
+        total_unfiltered_roles=len(all_jobs),
+    )
+    return [summary], all_jobs
+
+
+def analyze_company(raw_target: str, opts: AtsOptions | None = None) -> list[dict[str, Any]]:
+    """Analyze one company across 7 ATS APIs + domain-first /careers discovery."""
+    rows, _ = analyze_company_with_raw(raw_target, opts)
+    return rows
 
 
 def analyze_companies_batch(

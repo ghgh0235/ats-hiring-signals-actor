@@ -18,6 +18,9 @@
           "remote_ratio_pct",
           "roles_with_salary_disclosed",
           "hired_tech_stack_summary",
+          "evidence_summary",
+          "change_status",
+          "diff_summary",
           "top_departments_summary",
           "sample_open_titles"
         ]
@@ -37,6 +40,9 @@
           "remote_ratio_pct": { "label": "Remote %", "format": "number" },
           "roles_with_salary_disclosed": { "label": "Salary Disclosed", "format": "number" },
           "hired_tech_stack_summary": { "label": "Internal Tech Stack (JD)", "format": "text" },
+          "evidence_summary": { "label": "JD Evidence", "format": "text" },
+          "change_status": { "label": "Diff Status", "format": "text" },
+          "diff_summary": { "label": "Changes Since Last Run", "format": "text" },
           "top_departments_summary": { "label": "Top Departments", "format": "text" },
           "sample_open_titles": { "label": "Sample Roles", "format": "text" }
         }
