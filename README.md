@@ -1,6 +1,6 @@
-# Modern ATS Hiring Signals & Open Jobs (7 ATS Platforms)
+# Modern ATS Hiring Signals, Internal Tech Stack & Open Jobs (7 ATS Platforms)
 
-Turn any list of target companies into **real-time B2B buying-intent hiring signals** or **structured open job postings** across **7 major modern ATS platforms — Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, and BreezyHR** — with automatic `/careers` website fallback discovery so fewer domains end up `Not Found`. Ready for **Clay, n8n, Make, CRMs, recruiting pipelines, and AI agents (MCP)**.
+Turn any list of target companies into **real-time B2B buying-intent hiring signals**, **internal backend/cloud/data/AI/GTM tech stacks mined straight from Job Descriptions (JDs)**, or **structured open job postings** across **7 major modern ATS platforms — Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, and BreezyHR** — with automatic `/careers` website fallback discovery and **fair billing ($0 charged when a company is `Not Found`)**. Ready for **Clay, n8n, Make, CRMs, recruiting pipelines, and AI agents (MCP)**.
 
 > **Zero browsers, zero proxy overhead:** Queries official public JSON job board APIs directly. Auto-detects which ATS a company uses from just a name, domain, or board URL, and finishes in seconds at near-zero platform compute cost.
 
@@ -12,10 +12,11 @@ Turn any list of target companies into **real-time B2B buying-intent hiring sign
 | :--- | :--- | :--- |
 | **Proxy / Block Overhead** | High (residential proxies & browser retries) | **Zero** — official public JSON APIs |
 | **Auto-Detect ATS** | Not applicable | **Automatic across 7 ATS platforms** (Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, BreezyHR) + `/careers` website fallback |
+| **Internal Tech Stack (from JDs)** | Not extracted | **70+ backend, cloud, data, AI/LLM & GTM tools** (`Python`, `Kubernetes`, `Snowflake`, `PyTorch`, `Salesforce`, `Clay`, etc.) mined directly from live JDs |
 | **Buying-Intent Signal Score** | Raw postings only | **0–100 `buying_signal_score`** (Eng, AI/ML, Sales/GTM, Exec, 7d velocity) |
 | **Salary & Remote Detection** | Often missing or noisy | **Native** compensation ranges (Ashby/Lever) & remote ratio % |
 | **Output Modes** | Single format | **2 modes:** 1-row-per-company summary (Clay) OR 1-row-per-job (Recruiting) |
-| **Pricing Model** | Heavy compute + monthly rental | **Pay-Per-Event (`record-extracted`)** with automatic deduplication |
+| **Pricing Model** | Heavy compute + monthly rental | **Pay-Per-Event (`record-extracted`) — Free on `Not Found`**, automatic deduplication |
 
 ---
 
@@ -83,8 +84,9 @@ Turn any list of target companies into **real-time B2B buying-intent hiring sign
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `company_slug` / `ats_provider` | string | Normalized slug and auto-detected ATS (`Greenhouse`, `Ashby`, `Lever`, or `Not Found`) |
+| `company_slug` / `ats_provider` | string | Normalized slug and auto-detected ATS (`Greenhouse`, `Ashby`, `Lever`, `Workable`, `SmartRecruiters`, `Recruitee`, `BreezyHR`, or `Not Found`) |
 | `buying_signal_score` | integer (0–100) | Composite score combining hiring volume, Engineering/AI investment, GTM/Exec hires, and 7d velocity |
+| `hired_tech_stack` / `hired_tech_stack_summary` | array / string | Top internal backend, cloud, data warehouse, AI/LLM, and GTM technologies mined directly from active JDs with role counts (e.g. `TypeScript (12), Python (9), AWS (7)`) |
 | `total_open_roles` | integer | Total active open roles across the company's public job board |
 | `engineering_roles` / `ai_ml_roles` | integer | Open roles matching Engineering and AI/ML/LLM/Data Science keywords |
 | `sales_gtm_roles` / `executive_roles` | integer | Open roles in Sales/Marketing/GTM and VP/Head/Director/C-Suite leadership |
@@ -119,7 +121,7 @@ Connect through **Apify MCP Server** inside ChatGPT, Claude, or Cursor to resear
 ## FAQ
 
 **How does pricing work?**
-This Actor uses **Pay-Per-Event (`record-extracted`)** billing. In `company_summary` mode you pay for **1 event per unique company**; in `job_postings` mode you pay per **extracted job posting** (capped by `maxJobsPerCompany`).
+This Actor uses **Pay-Per-Event (`record-extracted`)** billing with **fair billing**: in `company_summary` mode you only pay for **verified companies where an active ATS board was found ($0 for `Not Found` or errors)**; in `job_postings` mode you pay per **extracted job posting** (capped by `maxJobsPerCompany`).
 
 **Is it safe and compliant?**
-Yes. It only reads official public job board JSON endpoints from allowlisted ATS hosts (`boards-api.greenhouse.io`, `api.lever.co`, `api.ashbyhq.com`) with strict SSRF protections and zero private scraping.
+Yes. It only reads official public job board JSON endpoints from allowlisted ATS hosts (Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, BreezyHR) with strict SSRF protections and zero private scraping.

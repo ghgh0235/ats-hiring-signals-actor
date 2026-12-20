@@ -41,7 +41,7 @@ async def run_apify_actor() -> None:
             remote_only=bool(actor_input.get("remoteOnly", False)),
             discover_from_website=bool(actor_input.get("discoverFromWebsite", True)),
             max_jobs_per_company=max(1, min(2000, int(actor_input.get("maxJobsPerCompany", 250)))),
-            timeout_seconds=8.0,
+            timeout_seconds=12.0,
         )
         max_concurrency = max(1, min(15, int(actor_input.get("maxConcurrency", 8))))
 
@@ -76,14 +76,21 @@ async def run_apify_actor() -> None:
                         break
                     await Actor.push_data(row)
                     total_records += 1
-                    try:
-                        charge_res = await Actor.charge(event_name=PPE_EVENT_NAME, count=1)
-                        if getattr(charge_res, "event_charge_limit_reached", False):
-                            Actor.log.info("User maxTotalChargeUsd budget reached; stopping cleanly.")
-                            stop_due_to_budget.set()
-                            break
-                    except Exception as exc:
-                        Actor.log.debug(f"PPE charge skipped/not active: {exc}")
+
+                    # Fair billing: never charge for Not Found / errored company summaries
+                    should_charge = (
+                        output_mode == "job_postings"
+                        or (row.get("ats_provider") not in (None, "", "Not Found") and not row.get("error"))
+                    )
+                    if should_charge:
+                        try:
+                            charge_res = await Actor.charge(event_name=PPE_EVENT_NAME, count=1)
+                            if getattr(charge_res, "event_charge_limit_reached", False):
+                                Actor.log.info("User maxTotalChargeUsd budget reached; stopping cleanly.")
+                                stop_due_to_budget.set()
+                                break
+                        except Exception as exc:
+                            Actor.log.debug(f"PPE charge skipped/not active: {exc}")
 
         await asyncio.gather(*(process_one(t) for t in unique_targets))
         Actor.log.info(f"Finished run. Pushed {total_records} record(s).")

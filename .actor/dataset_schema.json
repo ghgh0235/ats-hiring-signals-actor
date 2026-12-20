@@ -17,6 +17,7 @@
           "new_roles_last_7d",
           "remote_ratio_pct",
           "roles_with_salary_disclosed",
+          "hired_tech_stack_summary",
           "top_departments_summary",
           "sample_open_titles"
         ]
@@ -35,6 +36,7 @@
           "new_roles_last_7d": { "label": "New 7d", "format": "number" },
           "remote_ratio_pct": { "label": "Remote %", "format": "number" },
           "roles_with_salary_disclosed": { "label": "Salary Disclosed", "format": "number" },
+          "hired_tech_stack_summary": { "label": "Internal Tech Stack (JD)", "format": "text" },
           "top_departments_summary": { "label": "Top Departments", "format": "text" },
           "sample_open_titles": { "label": "Sample Roles", "format": "text" }
         }

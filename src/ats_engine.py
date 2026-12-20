@@ -1,4 +1,4 @@
-"""Lightweight B2B Hiring Intent & Job Board Extractor for 7 Modern ATS Platforms (v2.0).
+"""Lightweight B2B Hiring Intent, Internal Tech Stack & Job Board Extractor for 7 Modern ATS Platforms (v3.0).
 
 Supports official public JSON APIs with zero browsers and zero proxies:
   1. Greenhouse       (boards-api.greenhouse.io)
@@ -10,7 +10,8 @@ Supports official public JSON APIs with zero browsers and zero proxies:
   7. BreezyHR         ({slug}.breezy.hr/json)
 
 Includes automatic `/careers` & `/jobs` website ATS link discovery when slug probing misses,
-plus strict SSRF host/IP and redirect validation.
+internal backend/cloud/data/AI/GTM tech stack extraction directly from Job Descriptions (JDs),
+and strict SSRF host/IP and redirect validation.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-USER_AGENT = "Mozilla/5.0 (compatible; ATSHiringSignalsBot/2.0; +https://apify.com)"
+USER_AGENT = "Mozilla/5.0 (compatible; ATSHiringSignalsBot/3.0; +https://apify.com)"
 
 ALLOWED_API_HOSTS = frozenset(
     {
@@ -82,6 +83,111 @@ HYBRID_RE = re.compile(r"\b(hybrid)\b", re.I)
 SLUG_CLEAN_RE = re.compile(r"[^a-z0-9\-_]+")
 TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
+# Curated, precision-tuned internal tech stack signatures extracted from Job Descriptions (JDs).
+# Uncovers backend, cloud, data warehouse, AI/LLM, and GTM tools invisible on public marketing websites.
+JD_TECH_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    # Languages
+    ("Python", re.compile(r"\bpython\b", re.I)),
+    ("TypeScript", re.compile(r"\btypescript\b", re.I)),
+    ("JavaScript", re.compile(r"\bjavascript\b", re.I)),
+    ("Go", re.compile(r"\bgolang\b|\bgo\s+(?:engineer|developer|services|microservices|backend)\b|(?:python|rust|java|typescript|c\+\+)[,/]\s*go\b|\bgo[,/]\s*(?:python|rust|java|typescript|c\+\+)\b", re.I)),
+    ("Rust", re.compile(r"\brustlang\b|\brust\b(?=\s*[,/)]|\s+(?:and|or|engineer|developer|systems|programming|codebase|services))", re.I)),
+    ("Java", re.compile(r"\bjava\b(?!script)", re.I)),
+    ("Kotlin", re.compile(r"\bkotlin\b", re.I)),
+    ("Swift", re.compile(r"\bswiftui\b|\bswift\b(?=\s*[,/)]|\s+(?:and|or|ios|macos|objective-c|xcode|developer|engineer))|\b(?:ios|xcode|objective-c)\b[^.\n]{0,40}\bswift\b", re.I)),
+    ("C++", re.compile(r"(?<![a-z0-9])c\+\+(?![a-z0-9])", re.I)),
+    ("C# / .NET", re.compile(r"(?<![a-z0-9])c#(?![a-z0-9])|\b\.net\b", re.I)),
+    ("Ruby", re.compile(r"\bruby(?:\s+on\s+rails)?\b|\bruby/rails\b", re.I)),
+    ("PHP", re.compile(r"\bphp\b", re.I)),
+    ("Scala", re.compile(r"\bscala\b", re.I)),
+    ("SQL", re.compile(r"\bsql\b", re.I)),
+    # Cloud & DevOps
+    ("AWS", re.compile(r"\baws\b|\bamazon web services\b", re.I)),
+    ("GCP", re.compile(r"\bgcp\b|\bgoogle cloud(?:\s+platform)?\b", re.I)),
+    ("Azure", re.compile(r"\b(?:microsoft\s+)?azure\b", re.I)),
+    ("Kubernetes", re.compile(r"\bkubernetes\b|\bk8s\b", re.I)),
+    ("Docker", re.compile(r"\bdocker\b", re.I)),
+    ("Terraform", re.compile(r"\bterraform\b", re.I)),
+    ("Kafka", re.compile(r"\bkafka\b", re.I)),
+    ("Redis", re.compile(r"\bredis\b", re.I)),
+    ("Elasticsearch", re.compile(r"\belasticsearch\b|\bopensearch\b", re.I)),
+    ("Datadog", re.compile(r"\bdatadog\b", re.I)),
+    ("Prometheus / Grafana", re.compile(r"\bprometheus\b|\bgrafana\b", re.I)),
+    ("Cloudflare", re.compile(r"\bcloudflare\b", re.I)),
+    ("Vercel", re.compile(r"\bvercel\b", re.I)),
+    ("GitHub Actions", re.compile(r"\bgithub actions\b", re.I)),
+    ("gRPC", re.compile(r"\bgrpc\b", re.I)),
+    ("GraphQL", re.compile(r"\bgraphql\b", re.I)),
+    ("Temporal", re.compile(r"\btemporal\.io\b|\btemporal\s+workflow", re.I)),
+    # Databases & Modern Data Stack
+    ("PostgreSQL", re.compile(r"\bpostgres(?:ql)?\b", re.I)),
+    ("MySQL", re.compile(r"\bmysql\b", re.I)),
+    ("MongoDB", re.compile(r"\bmongodb\b", re.I)),
+    ("DynamoDB", re.compile(r"\bdynamodb\b", re.I)),
+    ("Snowflake", re.compile(r"\bsnowflake\b", re.I)),
+    ("Databricks", re.compile(r"\bdatabricks\b", re.I)),
+    ("BigQuery", re.compile(r"\bbigquery\b", re.I)),
+    ("ClickHouse", re.compile(r"\bclickhouse\b", re.I)),
+    ("Redshift", re.compile(r"\bredshift\b", re.I)),
+    ("dbt", re.compile(r"\bdbt\b", re.I)),
+    ("Airflow", re.compile(r"\bairflow\b", re.I)),
+    ("Apache Spark", re.compile(r"\bapache\s+spark\b|\bpyspark\b|\bspark\s+(?:sql|streaming|ml|cluster|jobs?)\b|(?:hadoop|kafka|databricks|airflow|flink)[,/]\s*spark\b|\bspark[,/]\s*(?:hadoop|kafka|databricks|airflow|flink)\b", re.I)),
+    ("Apache Flink", re.compile(r"\b(?:apache\s+)?flink\b", re.I)),
+    ("Looker", re.compile(r"\blooker\b", re.I)),
+    ("Tableau", re.compile(r"\btableau\b", re.I)),
+    ("Power BI", re.compile(r"\bpower\s*bi\b", re.I)),
+    # AI / ML / LLM
+    ("PyTorch", re.compile(r"\bpytorch\b", re.I)),
+    ("TensorFlow", re.compile(r"\btensorflow\b", re.I)),
+    ("JAX", re.compile(r"\bjax\b(?=\s*[,/)]|\s+(?:and|or|flax|pytorch|tensorflow))", re.I)),
+    ("CUDA / GPU", re.compile(r"\bcuda\b|\btensorrt\b|\btriton\s+inference", re.I)),
+    ("Hugging Face", re.compile(r"\bhugging\s*face\b", re.I)),
+    ("LangChain / LangGraph", re.compile(r"\blangchain\b|\blanggraph\b", re.I)),
+    ("OpenAI", re.compile(r"\bopenai\b", re.I)),
+    ("Anthropic / Claude", re.compile(r"\banthropic\b|\bclaude\b", re.I)),
+    ("vLLM / SGLang", re.compile(r"\bvllm\b|\bsglang\b", re.I)),
+    ("LLM / GenAI", re.compile(r"\bllms?\b|\blarge language models?\b|\bgenerative ai\b|\bgenai\b", re.I)),
+    ("Vector DB / RAG", re.compile(r"\bpinecone\b|\bweaviate\b|\bqdrant\b|\bpgvector\b|\bmilvus\b|\bvector\s+database|\brag\s+(?:pipeline|system|architecture)", re.I)),
+    ("MLflow / W&B", re.compile(r"\bmlflow\b|\bweights\s*&\s*biases\b|\bwandb\b", re.I)),
+    # Frontend & Mobile
+    ("React", re.compile(r"\breact(?:\.js|js)\b|\breact\s+native\b|\breact\b(?=\s*[,/)]|\s+(?:and|or|hooks|redux|typescript|next|components|frontend|ui))|\b(?:typescript|next\.js|redux|vue|angular|frontend)\b[^.\n]{0,40}\breact\b", re.I)),
+    ("Next.js", re.compile(r"\bnext\.?js\b", re.I)),
+    ("Vue.js", re.compile(r"\bvue(?:\.js|js)\b", re.I)),
+    ("Angular", re.compile(r"\bangular(?:js)?\b", re.I)),
+    ("React Native", re.compile(r"\breact\s+native\b", re.I)),
+    ("Node.js", re.compile(r"\bnode\.?js\b", re.I)),
+    ("Tailwind CSS", re.compile(r"\btailwind(?:\s*css)?\b", re.I)),
+    ("Figma", re.compile(r"\bfigma\b", re.I)),
+    # GTM / Sales / Finance / RevOps
+    ("Salesforce", re.compile(r"\bsalesforce\b|\bsfdc\b", re.I)),
+    ("HubSpot", re.compile(r"\bhubspot\b", re.I)),
+    ("Clay", re.compile(r"\bclay\.com\b|\b(?:apollo|hubspot|salesforce|outreach|gong|enrich\w*)[^.\n]{0,40}\bclay\b|\bclay\b[^.\n]{0,40}\b(?:apollo|hubspot|salesforce|outreach|gong|enrich)", re.I)),
+    ("Gong", re.compile(r"\bgong(?:\.io)?\b", re.I)),
+    ("Outreach / Salesloft", re.compile(r"\boutreach\.io\b|\bsalesloft\b", re.I)),
+    ("ZoomInfo / 6sense", re.compile(r"\bzoominfo\b|\bapollo\.io\b|\b6sense\b", re.I)),
+    ("Marketo", re.compile(r"\bmarketo\b", re.I)),
+    ("Zendesk", re.compile(r"\bzendesk\b", re.I)),
+    ("Intercom", re.compile(r"\bintercom\b", re.I)),
+    ("NetSuite", re.compile(r"\bnetsuite\b", re.I)),
+    ("Workday", re.compile(r"\bWorkday\b(?!\s+(?:starts|ends|begins|hours|schedule))")),
+    ("Stripe", re.compile(r"\bstripe\b", re.I)),
+    ("Jira", re.compile(r"\bjira\b", re.I)),
+]
+
+
+def extract_jd_tech_stack(raw_text: str) -> list[str]:
+    """Extract internal backend, cloud, data, AI, and GTM technologies mentioned in a job description."""
+    if not raw_text:
+        return []
+    plain = html_lib.unescape(raw_text)
+    if "<" in plain:
+        plain = html_lib.unescape(TAG_STRIP_RE.sub(" ", plain))
+    found: list[str] = []
+    for name, pat in JD_TECH_PATTERNS:
+        if pat.search(plain):
+            found.append(name)
+    return found
+
 
 @dataclass(frozen=True)
 class AtsOptions:
@@ -90,7 +196,7 @@ class AtsOptions:
     remote_only: bool = False
     discover_from_website: bool = True
     max_jobs_per_company: int = 250
-    timeout_seconds: float = 8.0
+    timeout_seconds: float = 12.0
     api_base_override: str | None = None  # For deterministic local mock tests only
 
 
@@ -221,7 +327,7 @@ def _fetch_json(url: str, timeout: float = 8.0, allow_loopback: bool = False) ->
         else:
             opener = urllib.request.build_opener(_SafeRedirectHandler())
         with opener.open(req, timeout=timeout) as resp:
-            raw_bytes = resp.read(6_000_000)
+            raw_bytes = resp.read(16_000_000)
             return resp.status, json.loads(raw_bytes.decode("utf-8", errors="replace")), None
     except urllib.error.HTTPError as err:
         return err.code, None, f"HTTP {err.code}"
@@ -312,6 +418,7 @@ def normalize_greenhouse_jobs(slug: str, payload: dict[str, Any]) -> list[dict[s
         posted = j.get("first_published") or j.get("updated_at")
         workplace = _classify_workplace(location)
         cats = _classify_departments(title, dept_str)
+        jd_tech = extract_jd_tech_stack(f"{title}\n{dept_str}\n{j.get('content') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -321,6 +428,8 @@ def normalize_greenhouse_jobs(slug: str, payload: dict[str, Any]) -> list[dict[s
                 "department": dept_str,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -355,6 +464,13 @@ def normalize_lever_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
         if isinstance(salary, dict) and salary.get("min") and salary.get("max"):
             cur = salary.get("currency", "USD")
             comp = f"{cur} {salary['min']:,}-{salary['max']:,}"
+        lists_text = " ".join(
+            f"{item.get('text', '')} {item.get('content', '')}"
+            for item in (j.get("lists") or [])
+            if isinstance(item, dict)
+        )
+        jd_blob = f"{title}\n{dept}\n{j.get('descriptionPlain') or j.get('description') or ''}\n{lists_text}\n{j.get('additionalPlain') or ''}"
+        jd_tech = extract_jd_tech_stack(jd_blob)
         out.append(
             {
                 "company_slug": slug,
@@ -364,6 +480,8 @@ def normalize_lever_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -396,6 +514,8 @@ def normalize_ashby_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str, A
             comp_summary = str(comp_obj.get("compensationTierSummary") or "").strip()
             if comp_summary:
                 comp_summary = re.sub(r"\s+", " ", html_lib.unescape(TAG_STRIP_RE.sub(" ", comp_summary))).strip()
+        jd_blob = f"{title}\n{dept}\n{j.get('descriptionPlain') or j.get('descriptionHtml') or ''}"
+        jd_tech = extract_jd_tech_stack(jd_blob)
         out.append(
             {
                 "company_slug": slug,
@@ -405,6 +525,8 @@ def normalize_ashby_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str, A
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -432,6 +554,7 @@ def normalize_workable_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str
         workplace = _classify_workplace(location, wp_raw)
         cats = _classify_departments(title, dept)
         posted = j.get("published_on") or j.get("created_at")
+        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}\n{j.get('description') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -441,6 +564,8 @@ def normalize_workable_jobs(slug: str, payload: dict[str, Any]) -> list[dict[str
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -474,6 +599,7 @@ def normalize_smartrecruiters_jobs(slug: str, payload: dict[str, Any]) -> list[d
         cats = _classify_departments(title, dept)
         posted = j.get("releasedDate")
         job_id = str(j.get("id") or "")
+        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}")
         out.append(
             {
                 "company_slug": slug,
@@ -483,6 +609,8 @@ def normalize_smartrecruiters_jobs(slug: str, payload: dict[str, Any]) -> list[d
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -509,6 +637,7 @@ def normalize_recruitee_jobs(slug: str, payload: dict[str, Any]) -> list[dict[st
         workplace = _classify_workplace(location, wp_raw)
         cats = _classify_departments(title, dept)
         posted = j.get("published_at") or j.get("created_at")
+        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}\n{j.get('description') or ''}\n{j.get('requirements') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -518,6 +647,8 @@ def normalize_recruitee_jobs(slug: str, payload: dict[str, Any]) -> list[dict[st
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -546,6 +677,7 @@ def normalize_breezy_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
         workplace = _classify_workplace(location, wp_raw)
         cats = _classify_departments(title, dept)
         posted = j.get("published_date") or j.get("creation_date")
+        jd_tech = extract_jd_tech_stack(f"{title}\n{dept}\n{j.get('description') or ''}")
         out.append(
             {
                 "company_slug": slug,
@@ -555,6 +687,8 @@ def normalize_breezy_jobs(slug: str, payload: Any) -> list[dict[str, Any]]:
                 "department": dept,
                 "role_categories": cats,
                 "role_categories_summary": ", ".join(cats),
+                "mentioned_tech_stack": jd_tech,
+                "mentioned_tech_stack_summary": ", ".join(jd_tech),
                 "location": location,
                 "workplace_type": workplace,
                 "is_remote": workplace == "Remote",
@@ -575,7 +709,7 @@ def fetch_company_ats(slug: str, preferred_ats: str | None, opts: AtsOptions) ->
     qslug = urllib.parse.quote(slug)
 
     endpoints: dict[str, str] = {
-        "greenhouse": f"{base}/greenhouse/{qslug}" if base else f"https://boards-api.greenhouse.io/v1/boards/{qslug}/jobs",
+        "greenhouse": f"{base}/greenhouse/{qslug}" if base else f"https://boards-api.greenhouse.io/v1/boards/{qslug}/jobs?content=true",
         "ashby": f"{base}/ashby/{qslug}" if base else f"https://api.ashbyhq.com/posting-api/job-board/{qslug}?includeCompensation=true",
         "lever": f"{base}/lever/{qslug}" if base else f"https://api.lever.co/v0/postings/{qslug}?mode=json",
         "workable": f"{base}/workable/{qslug}" if base else f"https://apply.workable.com/api/v1/widget/accounts/{qslug}",
@@ -710,6 +844,18 @@ def summarize_company_signals(
         if len(unique_titles) >= 6:
             break
 
+    slug_norm = re.sub(r"[^a-z0-9]+", "", slug.lower())
+    tech_counts: dict[str, int] = {}
+    for j in jobs:
+        for tech in j.get("mentioned_tech_stack") or []:
+            tech_tokens = [re.sub(r"[^a-z0-9]+", "", part.lower()) for part in tech.split("/")]
+            if slug_norm and slug_norm in tech_tokens:
+                continue
+            tech_counts[tech] = tech_counts.get(tech, 0) + 1
+    sorted_tech = sorted(tech_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    hired_tech_stack = [k for k, _ in sorted_tech[:15]]
+    hired_tech_stack_summary = ", ".join(f"{k} ({v})" for k, v in sorted_tech[:10])
+
     return {
         "input": raw_input,
         "company_slug": slug,
@@ -728,6 +874,8 @@ def summarize_company_signals(
         "remote_roles": remote_cnt,
         "remote_ratio_pct": remote_pct,
         "roles_with_salary_disclosed": with_comp,
+        "hired_tech_stack": hired_tech_stack,
+        "hired_tech_stack_summary": hired_tech_stack_summary,
         "top_departments_summary": ", ".join(top_depts),
         "sample_open_titles": " | ".join(unique_titles),
         "checked_at_utc": checked_at,
@@ -749,6 +897,7 @@ def filter_jobs(jobs: list[dict[str, Any]], opts: AtsOptions, apply_limit: bool 
             or kw in j["department"].lower()
             or kw in j["location"].lower()
             or kw in j["role_categories_summary"].lower()
+            or kw in j.get("mentioned_tech_stack_summary", "").lower()
         ]
     if apply_limit:
         return filtered[: max(1, opts.max_jobs_per_company)]
