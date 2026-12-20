@@ -1,6 +1,6 @@
-# Modern ATS Hiring Signals & Open Jobs (Greenhouse, Lever, Ashby)
+# Modern ATS Hiring Signals & Open Jobs (7 ATS Platforms)
 
-Turn any list of target companies into **real-time B2B buying-intent hiring signals** or **structured open job postings** from **Greenhouse, Lever, and Ashby**—ready to drop straight into **Clay, n8n, Make, CRMs, recruiting pipelines, or AI agents (MCP)**.
+Turn any list of target companies into **real-time B2B buying-intent hiring signals** or **structured open job postings** across **7 major modern ATS platforms — Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, and BreezyHR** — with automatic `/careers` website fallback discovery so fewer domains end up `Not Found`. Ready for **Clay, n8n, Make, CRMs, recruiting pipelines, and AI agents (MCP)**.
 
 > **Zero browsers, zero proxy overhead:** Queries official public JSON job board APIs directly. Auto-detects which ATS a company uses from just a name, domain, or board URL, and finishes in seconds at near-zero platform compute cost.
 
@@ -11,7 +11,7 @@ Turn any list of target companies into **real-time B2B buying-intent hiring sign
 | Capability | General Job Board Scrapers (LinkedIn / Indeed) | This Actor (`ats-hiring-signals-jobs`) |
 | :--- | :--- | :--- |
 | **Proxy / Block Overhead** | High (residential proxies & browser retries) | **Zero** — official public JSON APIs |
-| **Auto-Detect ATS** | Not applicable | **Automatic** across Greenhouse, Ashby, and Lever |
+| **Auto-Detect ATS** | Not applicable | **Automatic across 7 ATS platforms** (Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, BreezyHR) + `/careers` website fallback |
 | **Buying-Intent Signal Score** | Raw postings only | **0–100 `buying_signal_score`** (Eng, AI/ML, Sales/GTM, Exec, 7d velocity) |
 | **Salary & Remote Detection** | Often missing or noisy | **Native** compensation ranges (Ashby/Lever) & remote ratio % |
 | **Output Modes** | Single format | **2 modes:** 1-row-per-company summary (Clay) OR 1-row-per-job (Recruiting) |

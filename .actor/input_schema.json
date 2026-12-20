@@ -35,6 +35,12 @@
       "description": "Include only roles explicitly labeled as Remote.",
       "default": false
     },
+    "discoverFromWebsite": {
+      "title": "Auto-Discover ATS from Company /careers Page",
+      "type": "boolean",
+      "description": "When direct slug matching misses on a domain (e.g. 'company.com'), inspect /careers and /jobs to find the real Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, or BreezyHR board.",
+      "default": true
+    },
     "maxJobsPerCompany": {
       "title": "Max Jobs Per Company",
       "type": "integer",

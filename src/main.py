@@ -39,6 +39,7 @@ async def run_apify_actor() -> None:
             output_mode=output_mode,
             keyword_filter=str(actor_input.get("keywordFilter") or ""),
             remote_only=bool(actor_input.get("remoteOnly", False)),
+            discover_from_website=bool(actor_input.get("discoverFromWebsite", True)),
             max_jobs_per_company=max(1, min(2000, int(actor_input.get("maxJobsPerCompany", 250)))),
             timeout_seconds=8.0,
         )
