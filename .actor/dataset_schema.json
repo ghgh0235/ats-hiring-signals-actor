@@ -1,0 +1,44 @@
+{
+  "actorSpecification": 1,
+  "fields": {},
+  "views": {
+    "overview": {
+      "title": "Hiring Signals Overview",
+      "transformation": {
+        "fields": [
+          "company_slug",
+          "ats_provider",
+          "buying_signal_score",
+          "total_open_roles",
+          "engineering_roles",
+          "ai_ml_roles",
+          "sales_gtm_roles",
+          "executive_roles",
+          "new_roles_last_7d",
+          "remote_ratio_pct",
+          "roles_with_salary_disclosed",
+          "top_departments_summary",
+          "sample_open_titles"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "company_slug": { "label": "Company", "format": "text" },
+          "ats_provider": { "label": "ATS", "format": "text" },
+          "buying_signal_score": { "label": "Signal Score", "format": "number" },
+          "total_open_roles": { "label": "Open Roles", "format": "number" },
+          "engineering_roles": { "label": "Eng", "format": "number" },
+          "ai_ml_roles": { "label": "AI/ML", "format": "number" },
+          "sales_gtm_roles": { "label": "Sales/GTM", "format": "number" },
+          "executive_roles": { "label": "Exec", "format": "number" },
+          "new_roles_last_7d": { "label": "New 7d", "format": "number" },
+          "remote_ratio_pct": { "label": "Remote %", "format": "number" },
+          "roles_with_salary_disclosed": { "label": "Salary Disclosed", "format": "number" },
+          "top_departments_summary": { "label": "Top Departments", "format": "text" },
+          "sample_open_titles": { "label": "Sample Roles", "format": "text" }
+        }
+      }
+    }
+  }
+}

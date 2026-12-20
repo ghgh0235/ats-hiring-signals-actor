@@ -1,0 +1,26 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "ATS Hiring Signals Output",
+  "description": "Structured hiring intent signals or individual open job postings from Greenhouse, Lever, and Ashby.",
+  "type": "object",
+  "properties": {
+    "overview": {
+      "type": "string",
+      "title": "Hiring Signals Overview (JSON)",
+      "description": "Clean tabular JSON ready for Clay, n8n, Make, and AI agents.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+    },
+    "fullDatasetJson": {
+      "type": "string",
+      "title": "Full Dataset (JSON)",
+      "description": "Complete JSON output containing all extracted fields.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?format=json"
+    },
+    "fullDatasetCsv": {
+      "type": "string",
+      "title": "Full Dataset (CSV)",
+      "description": "Flat CSV export ready for Google Sheets, Excel, and CRM import.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?format=csv"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "actorSpecification": 1,
+  "name": "ats-hiring-signals-jobs",
+  "title": "Modern ATS Hiring Signals & Open Jobs (Greenhouse, Lever, Ashby)",
+  "description": "Extract real-time B2B buying-intent hiring signals and structured open jobs from Greenhouse, Lever, and Ashby public APIs. Auto-detects ATS from company names, domains, or board URLs—built for Clay, n8n, Make, recruiting, and AI agents (MCP).",
+  "version": "1.0.0",
+  "buildTag": "latest",
+  "meta": {
+    "templateId": "python-start"
+  },
+  "input": "./input_schema.json",
+  "output": "./output_schema.json",
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  },
+  "dockerfile": "../Dockerfile"
+}

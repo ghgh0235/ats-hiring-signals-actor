@@ -1,0 +1,54 @@
+{
+  "title": "Modern ATS Hiring Signals & Open Jobs Input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "companies": {
+      "title": "Target Companies, Domains, or ATS Board URLs",
+      "type": "array",
+      "description": "Enter company slugs ('stripe', 'linear'), domains ('figma.com', 'notion.so'), or direct Greenhouse/Lever/Ashby board URLs. Auto-detects the company's ATS automatically.",
+      "editor": "stringList",
+      "prefill": ["stripe", "figma", "linear", "anthropic"]
+    },
+    "outputMode": {
+      "title": "Output Mode",
+      "type": "string",
+      "description": "Choose 'company_summary' for 1 flat row per company (ideal for Clay/CRM buying signals) or 'job_postings' for 1 row per open job.",
+      "enum": ["company_summary", "job_postings"],
+      "enumTitles": [
+        "Company Hiring Signals Summary (1 row per company — Best for Clay/Sales)",
+        "Individual Open Job Postings (1 row per job — Best for Recruiting/Alerts)"
+      ],
+      "default": "company_summary"
+    },
+    "keywordFilter": {
+      "title": "Role / Department Keyword Filter (Optional)",
+      "type": "string",
+      "description": "Optional case-insensitive filter (e.g. 'AI', 'Rust', 'Account Executive', 'Security'). Leave empty to include all roles.",
+      "default": ""
+    },
+    "remoteOnly": {
+      "title": "Remote Roles Only",
+      "type": "boolean",
+      "description": "Include only roles explicitly labeled as Remote.",
+      "default": false
+    },
+    "maxJobsPerCompany": {
+      "title": "Max Jobs Per Company",
+      "type": "integer",
+      "description": "Cap extracted postings per company (useful when outputMode is 'job_postings').",
+      "default": 250,
+      "minimum": 1,
+      "maximum": 2000
+    },
+    "maxConcurrency": {
+      "title": "Max Concurrent Companies",
+      "type": "integer",
+      "description": "Number of companies queried concurrently (1-15).",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 15
+    }
+  },
+  "required": ["companies"]
+}
